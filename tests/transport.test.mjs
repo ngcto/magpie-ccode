@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { costIn } from "../src/wire.mjs"
+import { RETRY_ATTEMPTS, costIn } from "../src/wire.mjs"
 import { account, pluginFor } from "./helpers.mjs"
 import { rateHeaders, sse, standIn } from "./standin.mjs"
 
@@ -210,4 +210,69 @@ test("the cost reader takes the last figure a stream carried, and nothing from w
   expect(costIn('data: {"usage":{"prompt_tokens":4}}\n')).toBeNull()
   expect(costIn("")).toBeNull()
   expect(costIn('data: {"usage":{"cost":0.031,"total_tokens":900}}\n')).toBe(0.031)
+})
+
+test("an empty 502 from the proxy in front of the API is asked again, and the turn goes through", async () => {
+  // Caddy answers 502 with no body and no vendor headers when its upstream
+  // fails: the request never reached the API, so asking again is safe
+  let calls = 0
+  const stand = standIn({
+    chat: () => {
+      calls += 1
+      if (calls === 1) return { status: 502, body: "" }
+      return { status: 200, contentType: "text/event-stream", headers: rateHeaders(), body: sse({ choices: [{ index: 0, delta: { content: "ok" } }] }) }
+    },
+  })
+  const origin = await stand.listen()
+  try {
+    const { plugin, getAuth } = await pluginFor(origin)
+    const loader = await plugin.auth.loader(getAuth)
+    const response = await send(loader, origin, "/v1/chat/completions", { model: "glm-5.3-flash-free", messages: [], stream: true })
+    expect(response.status).toBe(200)
+    expect(await response.text()).toContain('"content":"ok"')
+    expect(calls).toBe(2)
+  } finally {
+    await stand.close()
+  }
+})
+
+test("a 502 that keeps happening reaches the agent after a bounded number of tries", async () => {
+  let calls = 0
+  const stand = standIn({
+    chat: () => {
+      calls += 1
+      return { status: 502, body: "" }
+    },
+  })
+  const origin = await stand.listen()
+  try {
+    const { plugin, getAuth } = await pluginFor(origin)
+    const loader = await plugin.auth.loader(getAuth)
+    const response = await send(loader, origin, "/v1/chat/completions", { model: "glm-5.3-flash-free", messages: [], stream: true })
+    expect(response.status).toBe(502)
+    expect(await response.text()).toBe("")
+    expect(calls).toBe(RETRY_ATTEMPTS)
+  } finally {
+    await stand.close()
+  }
+})
+
+test("a refusal that asking again cannot fix is not asked again", async () => {
+  let calls = 0
+  const stand = standIn({
+    chat: () => {
+      calls += 1
+      return { status: 400, body: { error: { message: "context_length_exceeded", type: "invalid_request_error", code: "context_length_exceeded" } } }
+    },
+  })
+  const origin = await stand.listen()
+  try {
+    const { plugin, getAuth } = await pluginFor(origin)
+    const loader = await plugin.auth.loader(getAuth)
+    const response = await send(loader, origin, "/v1/chat/completions", { model: "glm-5.3-flash-free", messages: [], stream: true })
+    expect(response.status).toBe(400)
+    expect(calls).toBe(1)
+  } finally {
+    await stand.close()
+  }
 })

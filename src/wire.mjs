@@ -8,6 +8,12 @@ import { modelHeaders } from "./headers.mjs"
 export const IDLE_TIMEOUT_MS = 330000
 export const REQUEST_TIMEOUT_MS = 930000
 export const HEADER_TIMEOUT_MS = 30000
+// A bodyless 5xx is Caddy in front of the API failing before the request reaches
+// it — measured at 8–25% of requests in a bad minute and 0% in a good one, on
+// both plans and every model. CCode's own provider doesn't retry it either: its
+// session loop does. magpie has no such loop, so this one lives here.
+export const RETRY_ATTEMPTS = 3
+export const RETRY_DELAYS_MS = [400, 1200]
 const BACKPRESSURE_ATTEMPTS = 3
 const MAX_RETRY_AFTER = 30
 const MIN_RETRY_AFTER = 1
@@ -232,6 +238,28 @@ function isBackpressure(status, body) {
   return code === "concurrency_limit_exceeded" || code === "rate_limit_exceeded" || code === "usage_limit_reached" || code === undefined
 }
 
+// theVendorFailed is the class worth asking again for: any 5xx, which is either
+// the API's own upstream failing (502 `api_error`, 503/529 with a retry-after) or
+// the proxy in front of it answering with nothing at all. A turn refused this way
+// was never served, so asking again cannot double-charge it.
+function theVendorFailed(status) {
+  return status >= 500 && status <= 599
+}
+
+// readRefusal reads a refusal's body once and answers it as a response the
+// caller can still read, plus what it said.
+async function readRefusal(response) {
+  const text = await response.text().catch(() => "")
+  let body
+  try {
+    body = text ? JSON.parse(text) : undefined
+  } catch {
+    body = text
+  }
+  const rebuilt = new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers })
+  return { response: rebuilt, text, body }
+}
+
 // createTransport is the account's model transport. Every request goes to the
 // configured CCode origin whatever URL the host hands it, with the endpoint the
 // model's own name decides; `beforeRequest` is the account's bookkeeping (the
@@ -246,16 +274,32 @@ export function createTransport({
   beforeRequest,
   onHeaders,
   onCost,
+  onRetry,
 }) {
   async function send(url, headers, body, signal) {
     const deadline = Date.now() + 60000
-    for (let attempt = 1; ; attempt += 1) {
+    let failures = 0
+    let busy = 0
+    for (;;) {
       const response = await api.stream(url, { method: "POST", headers, body, signal, timeoutMs: HEADER_TIMEOUT_MS })
       onHeaders?.(response.headers)
-      if (response.ok || !isBackpressure(response.status, await response.clone().json().catch(() => undefined))) return response
+      if (response.ok) return response
+      const refusal = await readRefusal(response)
+      const backpressure = isBackpressure(response.status, refusal.body)
+      const failed = theVendorFailed(response.status)
+      if (!backpressure && !failed) return refusal.response
+      if (failed) {
+        failures += 1
+        if (failures >= RETRY_ATTEMPTS || Date.now() >= deadline) return refusal.response
+        // a 503 or 529 says when to come back; a bodyless 5xx says nothing
+        const wait = response.headers.get("retry-after") ? retryAfterMs(response) : RETRY_DELAYS_MS[failures - 1]
+        onRetry?.({ status: response.status, attempt: failures, waitMs: wait })
+        await delay(wait, signal)
+        continue
+      }
       // back-pressure: CCode is full, not refusing this account
-      await response.body?.cancel().catch(() => {})
-      if (attempt >= BACKPRESSURE_ATTEMPTS || Date.now() >= deadline) {
+      busy += 1
+      if (busy >= BACKPRESSURE_ATTEMPTS || Date.now() >= deadline) {
         return Response.json(
           {
             error: {

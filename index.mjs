@@ -52,6 +52,19 @@ export const CCodePlugin = async (input = {}, options = {}) => {
       },
       // The cost of the turn as CCode reported it, read from the stream that ends
       // the turn: no second request is made to learn what a call cost.
+      // A vendor-side failure that is being asked again is worth one line: it
+      // explains a slow turn without the agent ever seeing an error.
+      onRetry: ({ status, attempt, waitMs }) => {
+        Promise.resolve(
+          client?.app?.log?.({
+            body: {
+              service: "ccode",
+              level: "warn",
+              message: `CCode answered ${status}; asking again in ${waitMs} ms (attempt ${attempt + 1}).`,
+            },
+          }),
+        ).catch(() => {})
+      },
       onCost: (cost) => {
         if (cost === null) return
         Promise.resolve(
