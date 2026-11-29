@@ -1,0 +1,1 @@
+{"id":"req_3R82TbBJZ8w90a0STEj8n2Eb","created_at":"2026-11-29T04:18:37.891Z","model":"glm-5.3-flash","status":"ok","stream":false,"usage":{"input_tokens":14,"output_tokens":16,"reasoning_tokens":16,"cache_read_tokens":0,"cache_write_tokens":0,"estimated":false},"reasoning":null,"cost":0.000011,"latency_ms":23402,"time_to_first_token_ms":23394}

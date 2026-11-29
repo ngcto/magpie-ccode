@@ -1,0 +1,22 @@
+HTTP/1.1 200 OK
+Alt-Svc: h3=":443"; ma=2592000
+Cache-Control: no-cache
+Content-Type: text/event-stream; charset=utf-8
+date: …
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+Via: 1.1 Caddy
+X-Accel-Buffering: no
+X-Ccode-Limit-5h-Remaining: 1.999978
+X-Ccode-Limit-5h-Reset: 2026-11-29T09:16:38.014Z
+X-Ccode-Limit-Monthly-Remaining: 9.999978
+X-Ccode-Limit-Monthly-Reset: 2026-12-29T04:16:38.014Z
+X-Ccode-Limit-Weekly-Remaining: 4.999978
+X-Ccode-Limit-Weekly-Reset: 2026-12-06T04:16:38.014Z
+X-Content-Type-Options: nosniff
+X-Ratelimit-Limit-Requests: 30
+X-Ratelimit-Remaining-Requests: 29
+X-Ratelimit-Reset-Requests: 60s
+X-Request-Id: req_VSLz7q3x4HTo161zPyGounFp
+Transfer-Encoding: chunked
+
