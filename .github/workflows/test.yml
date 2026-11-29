@@ -1,0 +1,27 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  bun:
+    runs-on: ubuntu-latest
+    steps:
+      # pinned to the commit each tag points at: a workflow that runs on every
+      # pull request does not run a mutable tag
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.2
+        with:
+          bun-version: latest
+      # unit tests only: the real Smart-routing assertion needs a magpie
+      # checkout and runs with MAGPIE_ROUTING_REFERENCE set, so a green run
+      # here is not routing coverage and does not claim to be
+      - name: bun test
+        run: bun test
