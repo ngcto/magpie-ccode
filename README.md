@@ -130,6 +130,21 @@ pull request):
   (`The model \`claude-sonnet-5-5\` is not available on your plan.`) and `x-magpie-sign-in:
   kept` — a clear failure for that model, never a blank stream.
 
+Two things about the vendor are worth knowing, both measured rather than assumed:
+
+- **Empty `502`s happen in bursts.** Caddy in front of `api.ccode.si` answers a small share of
+  requests with `502`, `content-length: 0` and no vendor headers at all — measured at 3 of 12 and
+  2 of 24 requests in bad minutes, none in good ones, on every model and both plans. Those
+  requests never reached the API, so the plugin asks again: up to three attempts with a short
+  backoff, one log line each, and a 4xx is never retried. The same rule covers the reads behind
+  sign-in, the catalog and the allowance — a 5xx there is asked again before it becomes an
+  answer, and a sign-in that still fails says CCode is having trouble with its key check rather
+  than blaming the key. CCode's own client leaves the retry to its session loop; magpie has none,
+  so it lives in the plugin's request path.
+- The Free plan's `/v1/models` refuses a non-app client with `200` and an empty `data` list, not a
+  `403`. The plugin reports that as an empty catalog with the gate named, rather than "invalid
+  catalog".
+
 Not verified:
 
 - **A plan that has Claude.** The Free plan's catalog has none, so the Anthropic-format

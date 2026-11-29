@@ -1,6 +1,6 @@
 {
   "name": "magpie-ccode",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "CCode provider for magpie: paste an API key, use its models, route on its dollar allowance",
   "type": "module",
   "main": "./index.mjs",
