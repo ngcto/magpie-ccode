@@ -111,3 +111,69 @@ X-Content-Type-Options: nosniff
 
 `CCODE_NO_TELEMETRY` and `DO_NOT_TRACK` both suppress it (`telemetry` module),
 and a `days` threshold of 7 governs how far back the session count looks.
+
+## 4. What the beacon actually does — experiments
+
+### 4.1 Allowance before vs after a ping
+
+`GET /v1/key` and `GET /v1/limits` immediately before, then a solved
+`POST /cli/ping` (`204`), then the same two reads two seconds later. Both files
+are in `captures/07-*`; the two reads are byte-identical:
+
+```
+key identical:    True
+limits identical: True
+```
+
+Nothing moved: `credits{limit,used,remaining}`, `topup_credits.remaining`, every
+window's `used`/`remaining`/`resets_at`, `models`, `limited`.
+
+### 4.2 A turn with no beacon ever sent
+
+```bash
+mkdir /tmp/hP && chmod 700 /tmp/hP
+# settings.json + credentials.json prepared as the app writes them; no check-in.json
+CCODE_HOME=/tmp/hP CCODE_NO_TELEMETRY=1 ccode -p "Reply with exactly: ok" --model ccodepro/glm-5.3-flash
+# -> "ok"; /tmp/hP/check-in.json still absent (no ping was sent)
+```
+
+The only observed change afterwards was that turn's metered cost
+(`five_hour.used` 0.004157 → 0.005837). No refusal, no missing header, no
+degraded catalog on the previous or following requests.
+
+### 4.3 Server-side validation of the stamp
+
+Full matrix in `captures/07-ping-validation-matrix.txt`. Summary:
+
+| field | rule enforced by the server |
+|---|---|
+| `id` | 64 lowercase hex — `"id must be 64 lowercase hex characters"` |
+| `sessions` | integer 0–1000 — `"sessions must be an integer 0-1000"` |
+| `t` | unix seconds near now (1 day stale rejected, +1 h accepted) — `"t must be the current Unix time in seconds"` |
+| `pow` | 1–32 letters or digits that meets the difficulty — `"pow does not meet the difficulty"` / `"pow must be 1-32 letters or digits"` |
+| body | must be a JSON object |
+| `v`, `os` | not validated (`0.0.1`, `99.0.0` and `plan9` all `204`) |
+| reuse | a repeated identical stamp is accepted, so it is not single-use |
+| rate | a burst earns `429 {"message":"Too many pings","type":"rate_limit_error"}` |
+
+### 4.4 What the client does with the answer
+
+```js
+async function xce(o) {                 // returns "not-due" | "sent" | "refused" | "failed"
+  ...
+  if (status === 204 || REFUSED.has(status)) { settle(day); return status === 204 ? "sent" : "refused" }
+  settle(); return "failed"
+}
+
+// the only caller, in the TUI's session startup:
+let x = () => { if (D()) xce({ version: pkg.version })["catch"](() => {}) }
+x(); let w = setInterval(x, 600000)     // every 10 minutes; the day key makes it once a day
+```
+
+The return value is discarded, and the only state written is `day` (and a
+transient `claimedUntil`, a 60 s in-flight lock) in `check-in.json`. No UI reads
+`sent`/`refused`, no request is gated on it, and nothing from the response body
+is stored — the success response is `204 No Content`.
+
+The `/usage` streak the TUI shows is computed locally from the user's own session
+transcripts, not from this call.

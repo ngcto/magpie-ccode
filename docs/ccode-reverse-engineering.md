@@ -459,9 +459,39 @@ HTTP/1.1 204
   `00 00` with a third byte below `0x40`; ≈262k hashes, ~0.2 s. Reproduced
   exactly against three captures. [live]
 * 5 s deadline, 60 s in-flight lock; `204` or `400/403/413/415` closes the day;
-  `CCODE_NO_TELEMETRY` / `DO_NOT_TRACK` disable it.
+  `CCODE_NO_TELEMETRY`, `DO_NOT_TRACK`, or `privacy.checkIn: false` in settings
+  disable it. Calls happen at start and every 10 minutes, but the day key means
+  at most one post per local day.
 
-Optional for a provider; if implemented, mint a fresh install id per account.
+### What the beacon does — and does not do
+
+Measured, not inferred (`evidence/03-beacon-and-pow.md` §4 and
+`captures/07-ping-validation-matrix.txt`):
+
+* **It grants nothing.** `GET /v1/key` and `GET /v1/limits` read before and two
+  seconds after a successful `204` were byte-identical: no credits, no window, no
+  reset time, no "streak" field moved. There is no credit-shaped field in the
+  request either, and no credential is attached, so it cannot credit a specific
+  account even if it wanted to.
+* **Nothing depends on it.** A prepared home with no `check-in.json` and
+  `CCODE_NO_TELEMETRY=1` ran a normal turn; only that turn's cost moved. Access
+  is unaffected by whether a ping was ever sent.
+* **The server does validate it.** `id` must be 64 lowercase hex, `sessions`
+  0–1000, `t` within about an hour of now, `pow` 1–32 alphanumerics that meets the
+  difficulty; `v` and `os` are accepted unchecked; repeated identical pings are
+  accepted (not single-use); a burst earns `429 Too many pings`.
+* **The client ignores the answer.** The caller is
+  `if (D()) xce({version})["catch"](() => {})` on a 10-minute interval — return
+  value discarded, nothing from the response stored. The only thing persisted is
+  `day` and a transient `claimedUntil` in `check-in.json`.
+
+**Read: install-level telemetry behind proof-of-work, not an entitlement.** The
+PoW plus the id/time/sessions shape is an anti-automation fence around an
+anonymous install census (how many installs, which OS, which version, how many
+sessions in the last week). It influences nothing a provider needs: no quota, no
+tier, no access. Optional for Magpie; if implemented, mint a fresh 256-bit
+install id per account and keep it under one a day, or the server will answer
+`429 Too many pings`.
 
 ---
 

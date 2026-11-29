@@ -1,0 +1,65 @@
+# Beacon probes — 2026-11-29, `POST https://api.ccode.si/cli/ping`
+
+Run 1: one request per row, solved proof of work unless the row says otherwise.
+
+```
+valid                      -> 204
+valid again (same t)       -> 204
+pow wrong                  -> 400 {"error":{"message":"pow does not meet the difficulty","type":"invalid_request_error"}}
+pow missing                -> 400 {"error":{"message":"pow must be 1-32 letters or digits","type":"invalid_request_error"}}
+t 2 days stale             -> 400 {"error":{"message":"t must be the current Unix time in seconds","type":"invalid_request_error"}}
+t 1 day stale              -> 400 {"error":{"message":"t must be the current Unix time in seconds","type":"invalid_request_error"}}
+t 1 hour ahead             -> 204
+v 0.0.1                    -> 204
+v 99.0.0                   -> 204
+os plan9                   -> 204
+sessions -5                -> 400 {"error":{"message":"sessions must be an integer 0-1000","type":"invalid_request_error"}}
+sessions 999999            -> 400 {"error":{"message":"sessions must be an integer 0-1000","type":"invalid_request_error"}}
+id uppercase               -> 400 {"error":{"message":"id must be 64 lowercase hex characters","type":"invalid_request_error"}}
+id 32 hex                  -> 400 {"error":{"message":"id must be 64 lowercase hex characters","type":"invalid_request_error"}}
+no body                    -> 400 {"error":{"message":"Body must be a JSON object","type":"invalid_request_error"}}
+```
+
+Run 2, a minute later and on the same install id, hit a rate limit partway
+through the same list:
+
+```
+sessions 999999            -> 429 {"error":{"message":"Too many pings","type":"rate_limit_error"}}
+id uppercase               -> 429 {"error":{"message":"Too many pings","type":"rate_limit_error"}}
+id 32 hex                  -> 429 {"error":{"message":"Too many pings","type":"rate_limit_error"}}
+```
+
+So the endpoint validates the shape (`id` 64 lowercase hex, `sessions` 0–1000, a
+JSON object, `t` within roughly an hour of now), verifies the proof of work, and
+then rate-limits the caller. `v` and `os` are not validated at all. A repeated
+identical ping (same `t`, same `pow`) is accepted with `204` — the stamp is not
+single-use.
+
+## Allowance before and after a ping
+
+`GET /v1/key` and `GET /v1/limits` were read immediately before and ~2 s after a
+successful `204` [files `07-key-before-ping.json`, `07-key-after-ping.json`,
+`07-limits-before-ping.json`, `07-limits-after-ping.json`]:
+
+```
+key identical:    True
+limits identical: True
+```
+
+No change in `credits`, `topup_credits`, any window's `used`/`remaining`/
+`resets_at`, `models`, or `limited`.
+
+## A turn with no beacon ever sent
+
+A prepared `CCODE_HOME` (settings + credentials, **no** `check-in.json`) run with
+`CCODE_NO_TELEMETRY=1` completed a full headless turn:
+
+```
+$ CCODE_HOME=/tmp/hP CCODE_NO_TELEMETRY=1 ccode -p "Reply with exactly: ok" --model ccodepro/glm-5.3-flash
+ok
+$ ls /tmp/hP/check-in.json
+(absent — no ping was sent)
+```
+
+The only thing that moved afterwards was the ordinary metered usage
+(`five_hour.used` 0.004157 → 0.005837, i.e. that turn's cost).
