@@ -38,6 +38,9 @@ export function standIn({ catalog, keyInfo, limits, limitsStatus, keyStatus, cha
   async function dispatch(url, record, body) {
     if (url.pathname === "/__health") return { status: 200, body: { ok: true } }
     if (url.pathname === "/v1/models") {
+      // a handler answers each call itself, for a test that needs the first
+      // attempts to fail the way the vendor's proxy fails
+      if (typeof state.catalog === "function") return await state.catalog(record)
       if (state.catalog === null || state.modelsStatus !== 200) {
         const status = state.modelsStatus === 200 ? 500 : state.modelsStatus
         return { status, body: refusalBody(status) }

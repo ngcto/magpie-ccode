@@ -15,6 +15,10 @@ Fixed: turns failed with `502 · refused with no details` on almost every reques
   for any 5xx (or a 503/529's `retry-after`), and logs one line for each. A turn refused this way
   was never served, so asking again cannot double-charge it. 4xx refusals are still returned at
   once.
+- The same rule covers the reads behind sign-in, the catalog and the allowance: a 5xx is asked
+  again before it becomes an answer. A sign-in that still fails this way says CCode is having
+  trouble answering its key check — not that the key is wrong — and a refused key is still
+  refused at once in the vendor's own words.
 
 ## 0.1.0 — 2026-11-29
 

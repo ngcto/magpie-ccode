@@ -42,7 +42,7 @@ test("a key the vendor refuses is refused inline, in words a person can act on",
   for (const [status, message] of [
     [401, /CCode rejected that API key: Invalid or expired API key\. Create or copy a key at ccode\.si/],
     [403, /plan_required.*paid plan/],
-    [500, /CCode refused that key \(500\)/],
+    [500, /CCode is having trouble answering its key check \(HTTP 500/],
   ]) {
     const stand = standIn({ modelsStatus: status })
     const origin = await stand.listen()
@@ -88,6 +88,39 @@ test("the same key always lands on the same account, and another key on another"
   // with no /v1/key answer the account id is the key's own digest
   expect(once.metadata.accountId).toBe(once.metadata.uid)
   expect(api.apiOrigin).toBe("https://api.ccode.si")
+})
+
+test("a vendor 502 during the key check is asked again, and a good key then signs in", async () => {
+  const stand = standIn({ modelsStatus: 200 })
+  let calls = 0
+  // the vendor's proxy fails the first two attempts the way it does on the wire
+  stand.state.catalog = () => {
+    calls += 1
+    if (calls < 3) return { status: 502, body: "" }
+    return { status: 200, body: { object: "list", data: [{ id: "glm-5.3-flash", display_name: "GLM 5.3 Flash", context_window: 1000, max_output_tokens: 100 }] } }
+  }
+  const origin = await stand.listen()
+  try {
+    const { result } = await attempt(origin)
+    expect(result.type).toBe("success")
+    expect(calls).toBe(3)
+  } finally {
+    await stand.close()
+  }
+})
+
+test("a vendor 502 that survives the retries is reported as CCode's trouble, not a bad key", async () => {
+  const stand = standIn({ modelsStatus: 502 })
+  const origin = await stand.listen()
+  try {
+    const { result } = await attempt(origin)
+    expect(result.type).toBe("failed")
+    expect(result.error).toMatch(/having trouble answering its key check \(HTTP 502, asked 3 times\)/)
+    expect(result.error).toMatch(/not this key/)
+    expect(stand.requests.filter((request) => request.path === "/v1/models")).toHaveLength(3)
+  } finally {
+    await stand.close()
+  }
 })
 
 test("the key prompt refuses an empty key or one with spaces before anything is sent", async () => {

@@ -5,6 +5,13 @@ export const DEFAULT_API_ORIGIN = "https://api.ccode.si"
 const ERROR_BODY_LIMIT = 65536
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"])
 
+// A bodyless 5xx is Caddy in front of the API failing before the request reaches
+// it — measured at 8–25% of requests in a bad minute and 0% in a good one. A read
+// of the catalog, the key or the limits was never served that way, so it is asked
+// again. Model requests are streamed and carry their own retry in wire.mjs.
+export const RETRY_ATTEMPTS = 3
+export const RETRY_DELAYS_MS = [400, 1200]
+
 export const TIMEOUT_MESSAGE = "CCode did not answer in time. Check your connection and try again."
 export const UNREACHABLE_MESSAGE = "CCode could not be reached from this network."
 export const BROKEN_STREAM_MESSAGE = "CCode's reply broke off. Please retry the turn."
@@ -77,6 +84,18 @@ export function streamError(error, signal) {
   if (signal?.aborted) return signal.reason ?? error
   if (error instanceof CCodeError) return error
   return new CCodeError(502, BROKEN_STREAM_MESSAGE, "ccode_unreachable", error)
+}
+
+export function retryAfterMs(response) {
+  const seconds = Number(response.headers.get("retry-after") ?? 2)
+  const clamped = Number.isFinite(seconds) ? Math.min(30, Math.max(1, seconds)) : 2
+  return clamped * 1000
+}
+
+// theVendorFailed is the class worth asking again for: a 5xx, which is either the
+// API's own upstream failing or the proxy in front of it answering with nothing.
+export function theVendorFailed(status) {
+  return status >= 500 && status <= 599
 }
 
 export async function delay(ms, signal) {
@@ -174,11 +193,18 @@ export function createApi({ origin = DEFAULT_API_ORIGIN, fetchImpl = globalThis.
   }
 
   async function json(url, options = {}) {
-    const { response, text: body } = await open(url, options)
-    if (!response.ok) throw httpError(response.status, body)
-    const parsed = parseJson(body)
-    if (parsed === undefined) throw new CCodeError(502, "CCode returned an invalid response.", "ccode_invalid_response", body)
-    return parsed
+    for (let attempt = 1; ; attempt += 1) {
+      const { response, text: body } = await open(url, options)
+      if (response.ok) {
+        const parsed = parseJson(body)
+        if (parsed === undefined) throw new CCodeError(502, "CCode returned an invalid response.", "ccode_invalid_response", body)
+        return parsed
+      }
+      if (!theVendorFailed(response.status) || attempt >= RETRY_ATTEMPTS) throw httpError(response.status, body)
+      const wait = response.headers.get("retry-after") ? retryAfterMs(response) : RETRY_DELAYS_MS[attempt - 1]
+      options.onRetry?.({ status: response.status, attempt, waitMs: wait })
+      await delay(wait, options.signal)
+    }
   }
 
   return { apiOrigin, baseURL, fetchImpl, open, stream, json }

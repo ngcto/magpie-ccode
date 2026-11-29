@@ -54,17 +54,7 @@ export const CCodePlugin = async (input = {}, options = {}) => {
       // the turn: no second request is made to learn what a call cost.
       // A vendor-side failure that is being asked again is worth one line: it
       // explains a slow turn without the agent ever seeing an error.
-      onRetry: ({ status, attempt, waitMs }) => {
-        Promise.resolve(
-          client?.app?.log?.({
-            body: {
-              service: "ccode",
-              level: "warn",
-              message: `CCode answered ${status}; asking again in ${waitMs} ms (attempt ${attempt + 1}).`,
-            },
-          }),
-        ).catch(() => {})
-      },
+      onRetry: logRetry,
       onCost: (cost) => {
         if (cost === null) return
         Promise.resolve(
@@ -74,6 +64,20 @@ export const CCodePlugin = async (input = {}, options = {}) => {
         ).catch(() => {})
       },
     })
+  }
+
+  // logRetry says when the vendor's proxy refused a read and it is being asked
+  // again, so a slow sign-in or a slow allowance read explains itself.
+  function logRetry({ status, attempt, waitMs }) {
+    Promise.resolve(
+      client?.app?.log?.({
+        body: {
+          service: "ccode",
+          level: "warn",
+          message: `CCode answered ${status}; asking again in ${waitMs} ms (attempt ${attempt + 1}).`,
+        },
+      }),
+    ).catch(() => {})
   }
 
   const methods = [
@@ -99,7 +103,7 @@ export const CCodePlugin = async (input = {}, options = {}) => {
       // the key was typed.
       authorize: async (inputs, { signal } = {}) => {
         try {
-          const result = await signIn({ api, apiKey: inputs?.key, userAgent, signal })
+          const result = await signIn({ api, apiKey: inputs?.key, userAgent, signal, onRetry: logRetry })
           return { type: "success", key: result.key, metadata: result.metadata }
         } catch (error) {
           return { type: "failed", error: messageOf(error) }

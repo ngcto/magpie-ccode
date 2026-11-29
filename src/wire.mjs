@@ -1,22 +1,15 @@
 // The model transport: which endpoint a model speaks, the app's exact header
 // set, the account's concurrency allowance, the watchdog on the body, and
 // refusals as magpie reads them.
-import { CCodeError, delay, record, streamError, vendorCode, vendorMessage } from "./api.mjs"
+import { CCodeError, RETRY_ATTEMPTS, RETRY_DELAYS_MS, delay, record, retryAfterMs, streamError, theVendorFailed, vendorCode, vendorMessage } from "./api.mjs"
 import { isClaude } from "./catalog.mjs"
 import { modelHeaders } from "./headers.mjs"
 
 export const IDLE_TIMEOUT_MS = 330000
 export const REQUEST_TIMEOUT_MS = 930000
 export const HEADER_TIMEOUT_MS = 30000
-// A bodyless 5xx is Caddy in front of the API failing before the request reaches
-// it — measured at 8–25% of requests in a bad minute and 0% in a good one, on
-// both plans and every model. CCode's own provider doesn't retry it either: its
-// session loop does. magpie has no such loop, so this one lives here.
-export const RETRY_ATTEMPTS = 3
-export const RETRY_DELAYS_MS = [400, 1200]
 const BACKPRESSURE_ATTEMPTS = 3
-const MAX_RETRY_AFTER = 30
-const MIN_RETRY_AFTER = 1
+export { RETRY_ATTEMPTS }
 
 // The two paths CCode serves, by the same name test its own client uses.
 export const CHAT_PATH = "/v1/chat/completions"
@@ -226,24 +219,10 @@ export function releaseAtEnd(response, release, signal) {
   return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers })
 }
 
-function retryAfterMs(response) {
-  const seconds = Number(response.headers.get("retry-after") ?? 2)
-  const clamped = Number.isFinite(seconds) ? Math.min(MAX_RETRY_AFTER, Math.max(MIN_RETRY_AFTER, seconds)) : 2
-  return clamped * 1000
-}
-
 function isBackpressure(status, body) {
   if (status !== 429) return false
   const code = vendorCode(body)
   return code === "concurrency_limit_exceeded" || code === "rate_limit_exceeded" || code === "usage_limit_reached" || code === undefined
-}
-
-// theVendorFailed is the class worth asking again for: any 5xx, which is either
-// the API's own upstream failing (502 `api_error`, 503/529 with a retry-after) or
-// the proxy in front of it answering with nothing at all. A turn refused this way
-// was never served, so asking again cannot double-charge it.
-function theVendorFailed(status) {
-  return status >= 500 && status <= 599
 }
 
 // readRefusal reads a refusal's body once and answers it as a response the
