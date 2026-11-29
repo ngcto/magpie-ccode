@@ -1,0 +1,22 @@
+{
+  "name": "magpie-ccode",
+  "version": "0.1.0",
+  "description": "CCode provider for magpie: paste an API key, use its models, route on its dollar allowance",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": { ".": "./index.mjs" },
+  "files": ["index.mjs", "src", "README.md", "CHANGELOG.md", "LICENSE"],
+  "keywords": ["opencode", "opencode-plugin", "magpie", "magpie-plugin", "ccode"],
+  "license": "MIT",
+  "magpie": {
+    "name": "CCode",
+    "summary": {
+      "en": "Sign in to CCode with a pasted API key and use its models, with its 5-hour, weekly and monthly allowance for Smart routing."
+    },
+    "icon": "https://ccode.si/favicon.svg",
+    "maxConcurrency": 4
+  },
+  "scripts": {
+    "test": "bun test"
+  }
+}
